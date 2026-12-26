@@ -1,0 +1,1 @@
+{ "name": "ai-nexus-backend", "private": true, "version": "0.4.0", "type": "module", "engines": { "node": ">=20" }, "scripts": { "start": "node index.mjs" } }
