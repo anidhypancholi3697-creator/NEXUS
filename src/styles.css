@@ -25,3 +25,7 @@
   .mobile-nav button{flex:1;background:none;border:0;color:#98a5bf;padding:12px 2px;font-size:11px}
   .mobile-nav button.active{color:#fff;background:#202c49}
 }
+.conn-card select{width:100%;padding:10px;border-radius:8px;border:1px solid #30405e;background:#0c1526;color:#edf2ff}
+.conn-card input[type=checkbox]{width:auto}
+.conn-actions span{font-size:11px}
+.conn-card summary{font-size:12px;padding:6px 0}

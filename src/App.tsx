@@ -10,6 +10,7 @@ import { chat, type Backend, type ProviderId } from "./lib/api";
 import { buildContext } from "./lib/context";
 import { validatePlugin } from "./lib/plugins";
 import { route } from "./lib/routing";
+import Teams from "./components/Teams";
 
 const initialAgents: Agent[] = [
   { id: "gemini", name: "Gemini", provider: "Google", role: "Research & exploration", status: "online", color: "#78a6ff", isBuiltIn: true },
@@ -46,7 +47,7 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const busyRef = useRef(false);
   const [draft, setDraft] = useState("");
-  const [activeTab, setActiveTab] = useState<"chat" | "agents" | "plugins" | "connections">("chat");
+  const [activeTab, setActiveTab] = useState<"chat" | "agents" | "plugins" | "connections" | "teams">("chat");
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(() => {
     try { return JSON.parse(localStorage.getItem("ainexus.plugins.v1") || "[]") as InstalledPlugin[]; }
     catch { return []; }
@@ -174,6 +175,7 @@ export default function App() {
         <button className={`nav-item ${activeTab === "agents" ? "active" : ""}`} onClick={() => setActiveTab("agents")}><Users size={18}/> Agent Management <span className="nav-count">{agents.length}</span></button>
         <button className={`nav-item ${activeTab === "plugins" ? "active" : ""}`} onClick={() => setActiveTab("plugins")}><Plug size={18}/> Plugin Library <span className="nav-count">{plugins.length}</span></button>
         <button className={`nav-item ${activeTab === "connections" ? "active" : ""}`} onClick={() => setActiveTab("connections")}><Activity size={18}/> Connections <span className="nav-count">{linked}</span></button>
+        <button className={`nav-item ${activeTab === "teams" ? "active" : ""}`} onClick={() => setActiveTab("teams")}><Sparkles size={18}/> AI Teams</button>
         <div className="side-label">YOUR TEAM <button className="icon-btn small" onClick={() => setShowAdd(true)} aria-label="Add agent"><Plus size={15}/></button></div>
         <div className="side-agents">
           {agents.map(a => <button key={a.id} className="side-agent" onClick={() => { setSelectedAgent(a.id); setActiveTab("agents"); }}>
@@ -189,11 +191,13 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div className="mobile-brand"><div className="brand-mark"><BrainCircuit size={19}/></div><b>AI NEXUS</b></div>
-          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{activeTab === "chat" ? "Shared Chat" : activeTab === "agents" ? "Agent Management" : activeTab === "plugins" ? "Plugin Library" : "Connections"}</b></div>
+          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{activeTab === "chat" ? "Shared Chat" : activeTab === "agents" ? "Agent Management" : activeTab === "plugins" ? "Plugin Library" : activeTab === "teams" ? "AI Teams" : "Connections"}</b></div>
           <div className="top-actions"><div className="connection-pill"><span className="pulse"></span>{onlineCount} / {agents.length} enabled</div><button className="icon-btn" onClick={() => setActiveTab("connections")} aria-label="Connections"><Settings2 size={18}/></button></div>
         </header>
 
-        {activeTab === "chat" ? (
+        {/* Always mounted so a running task survives tab changes. */}
+        <div hidden={activeTab !== "teams"}><Teams backend={backend} connections={connections}/></div>
+        {activeTab === "teams" ? null : activeTab === "chat" ? (
           <section className="chat-view">
             <div className="chat-heading">
               <div><div className="eyebrow"><Sparkles size={13}/> YOUR AI TEAM</div><h1>Shared workspace</h1><p>One conversation. Multiple minds. You choose who speaks.</p></div>
@@ -273,10 +277,10 @@ export default function App() {
             <div className="plugin-format"><b>Plugin package format</b><p>Each package is a JSON manifest with schemaVersion, id, name, version, provider, description and capabilities. Connector code will be supplied by trusted app releases or server-side adapters—not arbitrary scripts inside downloaded files.</p></div>
           </section>
         )}
-        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.4.0</b></span></footer>
+        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.5.0</b></span></footer>
       </main>
       <nav className="mobile-nav">
-        {(["chat", "agents", "plugins", "connections"] as const).map(t => <button key={t} className={activeTab === t ? "active" : ""} onClick={() => setActiveTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
+        {(["chat", "agents", "plugins", "teams", "connections"] as const).map(t => <button key={t} className={activeTab === t ? "active" : ""} onClick={() => setActiveTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
       </nav>
 
       {showAdd && <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
