@@ -5,6 +5,7 @@ import { GeminiAdapter } from "./adapters/gemini.mjs";
 import { OpenAIAdapter } from "./adapters/openai.mjs";
 import { ClaudeAdapter } from "./adapters/claude.mjs";
 import { ProviderError } from "./adapters/base.mjs";
+import { createAutomations } from "./automations.mjs";
 
 const NAMES = { gemini: "Gemini", chatgpt: "ChatGPT", claude: "Claude" };
 const sha = s => createHash("sha256").update(s).digest();
@@ -20,7 +21,11 @@ export function createServer(env = process.env, fetchImpl = fetch) {
   const seen = new Map(); // requestId -> time, blocks duplicate processing
   let windowStart = Date.now(), count = 0;
 
-  return http.createServer(async (req, res) => {
+  const autos = createAutomations({ adapters, file: env.DATA_FILE, maxRunsPerDay: Number(env.MAX_RUNS_PER_DAY || 20) });
+  const timer = setInterval(() => autos.tick(), 30000);
+  timer.unref();
+
+  const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
     if (origin && origins.includes(origin)) {
       res.setHeader("access-control-allow-origin", origin);
@@ -33,6 +38,12 @@ export function createServer(env = process.env, fetchImpl = fetch) {
       if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
       if (req.url === "/health") return send(200, { ok: true });
 
+      if (req.method === "POST" && req.url.startsWith("/hook/")) {
+        if (Date.now() - windowStart > 60000) { windowStart = Date.now(); count = 0; }
+        if (++count > Number(env.RATE_LIMIT_PER_MINUTE || 60)) return fail(429, "rate_limit");
+        const status = autos.hook(req.url.slice(6), req.headers["x-webhook-secret"] || "");
+        return send(status, { status });
+      }
       const secret = env.APP_ACCESS_TOKEN || "";
       if (secret.length < 16) return fail(503, "config_required", "Set APP_ACCESS_TOKEN (16+ characters).");
       if (Date.now() - windowStart > 60000) { windowStart = Date.now(); count = 0; }
@@ -42,6 +53,16 @@ export function createServer(env = process.env, fetchImpl = fetch) {
 
       if (req.method === "GET" && req.url === "/api/providers") {
         return send(200, { providers: Object.fromEntries(Object.entries(adapters).map(([id, a]) => [id, { configured: a.configured, model: a.model }])) });
+      }
+      if (req.url === "/api/automations") {
+        if (req.method === "POST") {
+          let text = "";
+          for await (const chunk of req) { text += chunk; if (text.length > 50000) return fail(413, "bad_request", "Request too large."); }
+          let data;
+          try { data = JSON.parse(text); } catch { return fail(400, "bad_request", "Invalid JSON."); }
+          await autos.action(data ?? {});
+        }
+        return send(200, autos.state());
       }
       if (req.method !== "POST" || !["/api/test", "/api/chat"].includes(req.url)) return fail(404, "bad_request", "Unknown route.");
 
@@ -65,11 +86,14 @@ export function createServer(env = process.env, fetchImpl = fetch) {
         return send(200, await adapter.chat(messages.map(({ role, content }) => ({ role, content })), body.model, system));
       } catch (e) { seen.delete(requestId); throw e; }
     } catch (e) {
+      if (e.http) return fail(e.http, "bad_request", e.message);
       if (e instanceof ProviderError) return fail(e.status, e.code);
       console.error("Server error:", e.name); // never log headers, bodies or keys
       return fail(500, "unavailable");
     }
   });
+  server.on("close", () => clearInterval(timer));
+  return server;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

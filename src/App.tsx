@@ -11,6 +11,7 @@ import { buildContext } from "./lib/context";
 import { validatePlugin } from "./lib/plugins";
 import { route } from "./lib/routing";
 import Teams from "./components/Teams";
+import Automations from "./components/Automations";
 import MemoryView from "./components/Memory";
 import { addMemory, loadMemories, loadProject, saveMemories, withMemory } from "./lib/memory";
 
@@ -49,7 +50,7 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const busyRef = useRef(false);
   const [draft, setDraft] = useState("");
-  const [activeTab, setActiveTab] = useState<"chat" | "agents" | "plugins" | "connections" | "teams" | "memory">("chat");
+  const [activeTab, setActiveTab] = useState<"chat" | "agents" | "plugins" | "connections" | "teams" | "memory" | "automation">("chat");
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(() => {
     try { return JSON.parse(localStorage.getItem("ainexus.plugins.v1") || "[]") as InstalledPlugin[]; }
     catch { return []; }
@@ -188,6 +189,7 @@ export default function App() {
         <button className={`nav-item ${activeTab === "connections" ? "active" : ""}`} onClick={() => setActiveTab("connections")}><Activity size={18}/> Connections <span className="nav-count">{linked}</span></button>
         <button className={`nav-item ${activeTab === "teams" ? "active" : ""}`} onClick={() => setActiveTab("teams")}><Sparkles size={18}/> AI Teams</button>
         <button className={`nav-item ${activeTab === "memory" ? "active" : ""}`} onClick={() => setActiveTab("memory")}><FileJson size={18}/> Memory</button>
+        <button className={`nav-item ${activeTab === "automation" ? "active" : ""}`} onClick={() => setActiveTab("automation")}><Command size={18}/> Automations</button>
         <div className="side-label">YOUR TEAM <button className="icon-btn small" onClick={() => setShowAdd(true)} aria-label="Add agent"><Plus size={15}/></button></div>
         <div className="side-agents">
           {agents.map(a => <button key={a.id} className="side-agent" onClick={() => { setSelectedAgent(a.id); setActiveTab("agents"); }}>
@@ -203,13 +205,13 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div className="mobile-brand"><div className="brand-mark"><BrainCircuit size={19}/></div><b>AI NEXUS</b></div>
-          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{activeTab === "chat" ? "Shared Chat" : activeTab === "agents" ? "Agent Management" : activeTab === "plugins" ? "Plugin Library" : activeTab === "teams" ? "AI Teams" : activeTab === "memory" ? "Memory" : "Connections"}</b></div>
+          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{activeTab === "chat" ? "Shared Chat" : activeTab === "agents" ? "Agent Management" : activeTab === "plugins" ? "Plugin Library" : activeTab === "teams" ? "AI Teams" : activeTab === "memory" ? "Memory" : activeTab === "automation" ? "Automations" : "Connections"}</b></div>
           <div className="top-actions"><div className="connection-pill"><span className="pulse"></span>{onlineCount} / {agents.length} enabled</div><button className="icon-btn" onClick={() => setActiveTab("connections")} aria-label="Connections"><Settings2 size={18}/></button></div>
         </header>
 
         {/* Always mounted so a running task survives tab changes. */}
         <div hidden={activeTab !== "teams"}><Teams backend={backend} connections={connections}/></div>
-        {activeTab === "teams" ? null : activeTab === "memory" ? <MemoryView/> : activeTab === "chat" ? (
+        {activeTab === "teams" ? null : activeTab === "memory" ? <MemoryView/> : activeTab === "automation" ? <Automations backend={backend}/> : activeTab === "chat" ? (
           <section className="chat-view">
             <div className="chat-heading">
               <div><div className="eyebrow"><Sparkles size={13}/> YOUR AI TEAM</div><h1>Shared workspace</h1><p>One conversation. Multiple minds. You choose who speaks.</p></div>
@@ -290,10 +292,10 @@ export default function App() {
             <div className="plugin-format"><b>Plugin package format</b><p>Each package is a JSON manifest with schemaVersion, id, name, version, provider, description and capabilities. Connector code will be supplied by trusted app releases or server-side adapters—not arbitrary scripts inside downloaded files.</p></div>
           </section>
         )}
-        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.6.0</b></span></footer>
+        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.7.0</b></span></footer>
       </main>
       <nav className="mobile-nav">
-        {(["chat", "agents", "plugins", "teams", "memory", "connections"] as const).map(t => <button key={t} className={activeTab === t ? "active" : ""} onClick={() => setActiveTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
+        {(["chat", "agents", "plugins", "teams", "memory", "automation", "connections"] as const).map(t => <button key={t} className={activeTab === t ? "active" : ""} onClick={() => setActiveTab(t)}>{t === "automation" ? "Auto" : t === "connections" ? "Connect" : t[0].toUpperCase() + t.slice(1)}</button>)}
       </nav>
 
       {showAdd && <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
