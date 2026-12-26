@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { chat, type Backend, type ProviderId } from "../lib/api";
 import { MAX_STEPS, runTask, validateSteps, type Step, type Task } from "../lib/orchestrator";
+import { loadMemories, loadProject, withMemory } from "../lib/memory";
 import { PROVIDERS, type Connections } from "./Connections";
 
 type Team = { id: string; name: string; steps: Step[]; created: string };
@@ -51,7 +52,7 @@ export default function Teams({ backend, connections }: { backend: Backend; conn
     setError(""); stop.current = false; setRunning(task.id);
     const update = (next: Task) => setTasks(all => [next, ...all.filter(t => t.id !== next.id)]);
     if (left) await runTask(task, async (agentId, prompt, requestId) =>
-      (await chat(backend, agentId as ProviderId, connections[agentId as ProviderId].model, [{ role: "user", content: prompt }], requestId)).text,
+      (await chat(backend, agentId as ProviderId, connections[agentId as ProviderId].model, withMemory([{ role: "user", content: prompt }], loadMemories(), agentId, loadProject(), task.request), requestId)).text,
       { maxCalls, concurrency, retries: 1 }, update, () => stop.current);
     setRunning("");
   }
