@@ -5,6 +5,7 @@ import { GeminiAdapter } from "./adapters/gemini.mjs";
 import { OpenAIAdapter } from "./adapters/openai.mjs";
 import { ClaudeAdapter } from "./adapters/claude.mjs";
 import { ProviderError } from "./adapters/base.mjs";
+import { runConnector } from "./connector.mjs";
 import { createAutomations } from "./automations.mjs";
 
 const NAMES = { gemini: "Gemini", chatgpt: "ChatGPT", claude: "Claude" };
@@ -63,6 +64,13 @@ export function createServer(env = process.env, fetchImpl = fetch) {
           await autos.action(data ?? {});
         }
         return send(200, autos.state());
+      }
+      if (req.method === "POST" && req.url === "/api/plugin") {
+        let text = "";
+        for await (const chunk of req) { text += chunk; if (text.length > 5000) return fail(413, "bad_request", "Request too large."); }
+        let data;
+        try { data = JSON.parse(text); } catch { return fail(400, "bad_request", "Invalid JSON."); }
+        return send(200, await runConnector(data, env, fetchImpl));
       }
       if (req.method !== "POST" || !["/api/test", "/api/chat"].includes(req.url)) return fail(404, "bad_request", "Unknown route.");
 

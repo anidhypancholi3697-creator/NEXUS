@@ -6,11 +6,13 @@ import {
 } from "lucide-react";
 import type { Agent, ChatMessage, InstalledPlugin } from "./types";
 import ConnectionsView, { emptyConnections, type Connection, type Connections } from "./components/Connections";
-import { chat, type Backend, type ProviderId } from "./lib/api";
+import { call, chat, type Backend, type ProviderId } from "./lib/api";
 import { buildContext } from "./lib/context";
 import { validatePlugin } from "./lib/plugins";
 import { route } from "./lib/routing";
 import Teams from "./components/Teams";
+import Integrations from "./components/Integrations";
+import { addLog, findTool, loadTools, parseUse, toolBlock } from "./lib/tools";
 import Automations from "./components/Automations";
 import MemoryView from "./components/Memory";
 import { addMemory, loadMemories, loadProject, saveMemories, withMemory } from "./lib/memory";
@@ -162,7 +164,24 @@ export default function App() {
         if (!agent.isBuiltIn || !conn) { note(`${agent.name} ke liye koi provider adapter nahi hai.`); continue; }
         if (conn.status !== "connected") { note(`${agent.name} connected nahi hai. Connections tab me Connect karo.`); continue; }
         try {
-          const res = await chat(backend, id as ProviderId, conn.model, withMemory(buildContext(id, history), loadMemories(), id, loadProject(), r.text), `${mine.id}-${id}`);
+          const turns = withMemory(buildContext(id, history), loadMemories(), id, loadProject(), r.text);
+          const use = parseUse(r.text);
+          if (use) {
+            const tool = findTool(loadTools(), use.id, id); // permission check before every call
+            const started = Date.now();
+            const log = { tool: tool.id, agent: id, time: new Date().toISOString() };
+            try {
+              const result = await call<{ text: string; source: string }>(backend, "/api/plugin", { url: tool.url, secretName: tool.secretName, query: use.query });
+              addLog({ ...log, ok: true, ms: Date.now() - started });
+              const last = turns[turns.length - 1];
+              turns[turns.length - 1] = { ...last, content: last.content + toolBlock(tool, result) };
+            } catch (toolError) {
+              addLog({ ...log, ok: false, ms: Date.now() - started, error: (toolError as Error).message });
+              note(`Tool fail: ${(toolError as Error).message}`);
+              continue;
+            }
+          }
+          const res = await chat(backend, id as ProviderId, conn.model, turns, `${mine.id}-${id}`);
           const reply: ChatMessage = { id: makeId(), author: id, text: res.text, time: now(), visibility, recipients: r.private ? [id] : [] };
           history = [...history, reply];
           setMessages(prev => [...prev, reply]);
@@ -268,6 +287,7 @@ export default function App() {
           <ConnectionsView backend={backend} onBackend={setBackend} connections={connections} onChange={updateConnection}/>
         ) : (
           <section className="agents-view plugins-view">
+            <Integrations backend={backend}/>
             <div className="chat-heading">
               <div><div className="eyebrow"><Plug size={13}/> UNIVERSAL CONNECTOR SYSTEM</div><h1>Plugin library</h1><p>Import and manage AI connector manifests for your workspace.</p></div>
               <button className="primary-btn" onClick={() => pluginFileRef.current?.click()}><Upload size={16}/> Import plugin</button>
@@ -292,7 +312,7 @@ export default function App() {
             <div className="plugin-format"><b>Plugin package format</b><p>Each package is a JSON manifest with schemaVersion, id, name, version, provider, description and capabilities. Connector code will be supplied by trusted app releases or server-side adapters—not arbitrary scripts inside downloaded files.</p></div>
           </section>
         )}
-        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.7.0</b></span></footer>
+        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.8.0</b></span></footer>
       </main>
       <nav className="mobile-nav">
         {(["chat", "agents", "plugins", "teams", "memory", "automation", "connections"] as const).map(t => <button key={t} className={activeTab === t ? "active" : ""} onClick={() => setActiveTab(t)}>{t === "automation" ? "Auto" : t === "connections" ? "Connect" : t[0].toUpperCase() + t.slice(1)}</button>)}

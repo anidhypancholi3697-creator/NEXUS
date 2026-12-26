@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "wiki-search",
+  "name": "Wikipedia Search",
+  "version": "1.0.0",
+  "provider": "AI Nexus sample",
+  "description": "Wikipedia article search (public API).",
+  "capabilities": [
+    "search"
+  ],
+  "connector": {
+    "url": "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srsearch={query}"
+  }
+}
