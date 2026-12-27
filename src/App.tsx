@@ -11,6 +11,7 @@ import { buildContext } from "./lib/context";
 import { validatePlugin } from "./lib/plugins";
 import { route } from "./lib/routing";
 import Teams from "./components/Teams";
+import { nextProvider, thread } from "./lib/failover";
 import Hub from "./components/Hub";
 import Account from "./components/Account";
 import Monitor from "./components/Monitor";
@@ -55,6 +56,9 @@ export default function App() {
     return c;
   });
   const [sending, setSending] = useState(false);
+  const [view, setView] = useState("all");
+  const [autoSwitch, setAutoSwitch] = useState(() => load("ainexus.autoswitch", false));
+  useEffect(() => { save("ainexus.autoswitch", autoSwitch); }, [autoSwitch]);
   const busyRef = useRef(false);
   const [draft, setDraft] = useState("");
   const [activeTab, setActiveTab] = useState<"chat" | "agents" | "plugins" | "connections" | "teams" | "memory" | "automation">("chat");
@@ -162,7 +166,8 @@ export default function App() {
     if (!r.targets.length && !r.unknown.length) note("Shared chat me save ho gaya. Jawab ke liye @Gemini, @ChatGPT ya @Claude likho.");
 
     try {
-      for (const id of r.targets) {
+      const queue = [...r.targets]; // a switch appends to this queue
+      for (const id of queue) {
         const agent = agents.find(a => a.id === id)!;
         const conn = connections[id as ProviderId];
         if (agent.status !== "online") { note(`${agent.name} paused hai.`); continue; }
@@ -207,6 +212,13 @@ export default function App() {
           const broken = ["invalid_key", "auth_failed", "unsupported_model", "config_required", "unauthorized"].includes((err as { code?: string }).code ?? "");
           updateConnection(id as ProviderId, broken ? { status: "error", error: message } : { error: message });
           note(`${agent.name}: ${message}`);
+          const connected = Object.entries(connections).filter(([k, c]) => c.status === "connected" && agents.find(a => a.id === k)?.status === "online").map(([k]) => k);
+          const next = nextProvider((err as { code?: string }).code ?? "", queue, connected, r.private);
+          const nextName = agents.find(a => a.id === next)?.name;
+          if (next && (autoSwitch || window.confirm(`${agent.name} jawab nahi de paya. Ye chat context ${nextName} ko bhej kar poochhein?`))) {
+            queue.push(next);
+            note(`Switch: ab ${nextName} jawab dega (${agent.name} ki jagah).`);
+          }
         }
       }
     } finally { busyRef.current = false; setSending(false); }
@@ -258,8 +270,14 @@ export default function App() {
               <div className="team-avatars">{agents.slice(0, 8).map(a => <div key={a.id} className="mini-avatar" title={a.name} style={{ borderColor: a.color, color: a.color }}>{a.name.slice(0,1).toUpperCase()}</div>)}<button className="add-avatar" onClick={() => setShowAdd(true)}><Plus size={15}/></button></div>
               <div className="listening-caption">Agents ko shared context tabhi bheja jata hai jab aap unhe @mention karte ho.</div>
             </div>
+            <div className="conn-actions">
+              <select aria-label="Conversation" value={view} onChange={e => setView(e.target.value)}>
+                <option value="all">Sab AI</option><option value="gemini">Gemini chat</option><option value="chatgpt">ChatGPT chat</option><option value="claude">Claude chat</option>
+              </select>
+              <span><input type="checkbox" checked={autoSwitch} onChange={e => setAutoSwitch(e.target.checked)} /> Auto switch</span>
+            </div>
             <div className="messages">
-              {messages.map(m => <div className={`message-row ${m.author === "you" ? "mine" : ""}`} key={m.id}>
+              {thread(messages, view).map(m => <div className={`message-row ${m.author === "you" ? "mine" : ""}`} key={m.id}>
                 {m.author !== "you" && <div className="message-avatar">{m.author === "system" ? <Command size={16}/> : <Bot size={16}/>}</div>}
                 <div className="message-content">
                   <div className="message-meta"><b>{m.author === "you" ? "You" : m.author === "system" ? "AI Nexus" : agents.find(a => a.id === m.author)?.name ?? m.author}{m.visibility === "direct" ? " · private" : ""}</b><span>{m.time}</span></div>
@@ -329,7 +347,7 @@ export default function App() {
             <div className="plugin-format"><b>Plugin package format</b><p>Each package is a JSON manifest with schemaVersion, id, name, version, provider, description and capabilities. Connector code will be supplied by trusted app releases or server-side adapters—not arbitrary scripts inside downloaded files.</p></div>
           </section>
         )}
-        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v1.0.0</b></span></footer>
+        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v1.1.0</b></span></footer>
       </main>
       <nav className="mobile-nav">
         {(["chat", "agents", "plugins", "teams", "memory", "automation", "connections"] as const).map(t => <button key={t} className={activeTab === t ? "active" : ""} onClick={() => setActiveTab(t)}>{t === "automation" ? "Auto" : t === "connections" ? "Connect" : t[0].toUpperCase() + t.slice(1)}</button>)}

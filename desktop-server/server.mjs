@@ -21,12 +21,17 @@ export function createHubServer({ ownerToken, file, allowedHosts = [] }) {
       else if (origin && new URL(origin).host !== req.headers.host) throw fail("Origin allowed nahi.", 403);
       if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
       if (req.method === "GET" && req.url === "/") return send(200, readFileSync(here("./dashboard.html")), "text/html; charset=utf-8");
-      if (req.method !== "POST" || !["/api", "/mcp"].includes(req.url)) throw fail("Not found", 404);
+      if (req.method === "GET" && req.url === "/connector/bridge.mjs") {
+        res.setHeader("content-disposition", "attachment; filename=bridge.mjs");
+        return send(200, readFileSync(here("../connector/bridge.mjs")), "text/javascript");
+      }
+      if (req.method !== "POST" || !["/api", "/mcp", "/pair"].includes(req.url)) throw fail("Not found", 404);
       const chunks = [];
       let size = 0;
       for await (const c of req) { if ((size += c.length) > 100000) throw fail("Too large", 413); chunks.push(c); }
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw fail("Invalid JSON"); }
+      if (req.url === "/pair") return send(200, hub.pair(body ?? {}));
       const token = (req.headers.authorization || "").replace(/^Bearer /, "");
       if (req.url === "/api") return send(200, hub.run(token, body?.action, body ?? {}));
       hub.auth(token);

@@ -7,13 +7,16 @@ const DAY = 86400000;
 const text = (v, max = 8000) => { if (typeof v !== "string" || !v.trim() || v.length > max) throw fail(`Text 1 se ${max} characters ka ho.`); return v.trim(); };
 
 export function createHub({ ownerToken, file, clock = Date.now }) {
-  let db = { agents: [], tasks: [], memory: [], audit: [] };
-  if (file) try { db = JSON.parse(readFileSync(file, "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  let db = { agents: [], tasks: [], memory: [], audit: [], devices: [] };
+  let pairing = null; // one active code, memory only
+  if (file) try { db = { devices: [], ...JSON.parse(readFileSync(file, "utf8")) }; } catch (e) { if (e.code !== "ENOENT") throw e; }
   const save = () => { if (!file) return; writeFileSync(file + ".tmp", JSON.stringify(db), { mode: 0o600 }); renameSync(file + ".tmp", file); };
   const log = (actor, event) => { db.audit = [{ time: new Date(clock()).toISOString(), actor, event }, ...db.audit].slice(0, 500); };
 
   function auth(token) {
     if (ownerToken && sha(token) === sha(ownerToken)) return { owner: true, name: "user" };
+    const d = db.devices.find(x => x.hash === sha(token) && x.expires > clock());
+    if (d) return { device: true, name: d.name };
     const a = db.agents.find(x => x.hash === sha(token) && x.expires > clock());
     if (!a) throw fail("Token galat ya expire.", 401);
     a.lastSeen = clock();
@@ -30,7 +33,24 @@ export function createHub({ ownerToken, file, clock = Date.now }) {
     return members.filter(a => names.includes("all") || names.includes(a.name.toLowerCase()) || a.groups.some(g => names.includes(g)));
   }
 
+  /** Exchanges a short-lived, one-time code for a revocable device token. */
+  function pair({ code, device }) {
+    if (!pairing || pairing.expires < clock() || pairing.tries >= 5) throw fail("Pairing code expire. Naya banao.", 401);
+    if (sha(String(code).toUpperCase()) !== pairing.hash) { pairing.tries++; throw fail("Pairing code galat.", 401); }
+    pairing = null;
+    const token = randomBytes(24).toString("hex");
+    db.devices.push({ id: randomUUID(), name: String(device || "Device").slice(0, 30), hash: sha(token), expires: clock() + 30 * DAY });
+    log("pairing", "device_paired"); save();
+    return { token };
+  }
+
   const owner = {
+    pair_code() {
+      const code = randomBytes(5).toString("hex").toUpperCase();
+      pairing = { hash: sha(code), expires: clock() + 5 * 60000, tries: 0 };
+      return { code };
+    },
+    revoke_device({ id }) { db.devices = db.devices.filter(d => d.id !== id); return {}; },
     add_agent({ name, platform, projects, groups, canSuggest, isDefault }) {
       if (!/^[\w-]{2,30}$/.test(name ?? "") || name.toLowerCase() === "all") throw fail("Agent naam: 2-30 letters/numbers.");
       if (db.agents.some(a => a.name.toLowerCase() === name.toLowerCase())) throw fail("Ye naam pehle se hai.", 409);
@@ -64,7 +84,7 @@ export function createHub({ ownerToken, file, clock = Date.now }) {
     },
     verify({ id }) { const m = db.memory.find(x => x.id === id); if (m) m.verified = true; return {}; },
     forget({ id }) { db.memory = db.memory.filter(m => m.id !== id); return {}; },
-    state: () => ({ agents: db.agents.map(publicAgent), tasks: db.tasks.slice(0, 30), memory: db.memory.slice(0, 50), audit: db.audit.slice(0, 30) })
+    state: () => ({ devices: db.devices.map(({ hash, ...d }) => d), agents: db.agents.map(publicAgent), tasks: db.tasks.slice(0, 30), memory: db.memory.slice(0, 50), audit: db.audit.slice(0, 30) })
   };
 
   const canSee = (me, t) => me.projects.includes(t.project) && (t.assignees.includes(me.name) || (t.mode === "suggest" && me.canSuggest));
@@ -108,7 +128,8 @@ export function createHub({ ownerToken, file, clock = Date.now }) {
 
   function run(token, action, args = {}) {
     const me = auth(token);
-    const table = me.owner ? owner : agent;
+    // A paired phone may only send tasks and read them.
+    const table = me.owner ? owner : me.device ? { send: owner.send, state: () => { const { agents, tasks } = owner.state(); return { agents, tasks }; } } : agent;
     if (!Object.hasOwn(table, action)) throw fail("Ye action allowed nahi.", 403);
     expire();
     const result = table[action](args, me);
@@ -116,5 +137,5 @@ export function createHub({ ownerToken, file, clock = Date.now }) {
     save();
     return result;
   }
-  return { run, auth };
+  return { run, auth, pair };
 }
