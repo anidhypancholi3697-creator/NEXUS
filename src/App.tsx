@@ -11,6 +11,8 @@ import { buildContext } from "./lib/context";
 import { validatePlugin } from "./lib/plugins";
 import { route } from "./lib/routing";
 import Teams from "./components/Teams";
+import Knowledge from "./components/Knowledge";
+import { find, loadKBs, ragBlock, sourceList, type Hit } from "./lib/knowledge";
 import Integrations from "./components/Integrations";
 import { addLog, findTool, loadTools, parseUse, toolBlock } from "./lib/tools";
 import Automations from "./components/Automations";
@@ -181,8 +183,20 @@ export default function App() {
               continue;
             }
           }
+          const question = r.text.match(/\/docs\s+([\s\S]+)/)?.[1];
+          let hits: Hit[] = [];
+          if (question) {
+            const kbs = await loadKBs();
+            // Semantic vector is optional: keyword search still works if embedding fails.
+            const vector = await call<{ model: string; vectors: number[][] }>(backend, "/api/embed", { texts: [question.slice(0, 2000)] })
+              .then(v => ({ model: v.model, vec: v.vectors[0] }), () => undefined);
+            hits = find(kbs, id, loadProject(), question, vector);
+            if (!hits.length) { note(`${agent.name}: permitted documents me iski jankari nahi mili.`); continue; }
+            const last = turns[turns.length - 1];
+            turns[turns.length - 1] = { ...last, content: last.content + ragBlock(hits) };
+          }
           const res = await chat(backend, id as ProviderId, conn.model, turns, `${mine.id}-${id}`);
-          const reply: ChatMessage = { id: makeId(), author: id, text: res.text, time: now(), visibility, recipients: r.private ? [id] : [] };
+          const reply: ChatMessage = { id: makeId(), author: id, text: res.text + (hits.length ? sourceList(hits) : ""), time: now(), visibility, recipients: r.private ? [id] : [] };
           history = [...history, reply];
           setMessages(prev => [...prev, reply]);
         } catch (err) {
@@ -230,7 +244,7 @@ export default function App() {
 
         {/* Always mounted so a running task survives tab changes. */}
         <div hidden={activeTab !== "teams"}><Teams backend={backend} connections={connections}/></div>
-        {activeTab === "teams" ? null : activeTab === "memory" ? <MemoryView/> : activeTab === "automation" ? <Automations backend={backend}/> : activeTab === "chat" ? (
+        {activeTab === "teams" ? null : activeTab === "memory" ? <><section className="agents-view"><Knowledge backend={backend}/></section><MemoryView/></> : activeTab === "automation" ? <Automations backend={backend}/> : activeTab === "chat" ? (
           <section className="chat-view">
             <div className="chat-heading">
               <div><div className="eyebrow"><Sparkles size={13}/> YOUR AI TEAM</div><h1>Shared workspace</h1><p>One conversation. Multiple minds. You choose who speaks.</p></div>
@@ -312,7 +326,7 @@ export default function App() {
             <div className="plugin-format"><b>Plugin package format</b><p>Each package is a JSON manifest with schemaVersion, id, name, version, provider, description and capabilities. Connector code will be supplied by trusted app releases or server-side adapters—not arbitrary scripts inside downloaded files.</p></div>
           </section>
         )}
-        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.8.0</b></span></footer>
+        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.9.0</b></span></footer>
       </main>
       <nav className="mobile-nav">
         {(["chat", "agents", "plugins", "teams", "memory", "automation", "connections"] as const).map(t => <button key={t} className={activeTab === t ? "active" : ""} onClick={() => setActiveTab(t)}>{t === "automation" ? "Auto" : t === "connections" ? "Connect" : t[0].toUpperCase() + t.slice(1)}</button>)}
