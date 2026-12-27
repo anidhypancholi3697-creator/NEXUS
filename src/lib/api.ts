@@ -1,4 +1,6 @@
 import type { Turn } from "./context";
+import { loadProject } from "./memory";
+import { record } from "./metrics";
 
 export type Backend = { url: string; token: string };
 export type ProviderId = "gemini" | "chatgpt" | "claude";
@@ -44,5 +46,16 @@ export async function call<T>(backend: Backend, path: string, body?: unknown): P
   return data as T;
 }
 
-export const chat = (b: Backend, provider: ProviderId, model: string, messages: Turn[], requestId: string) =>
-  call<{ text: string; model: string }>(b, "/api/chat", { provider, model, messages, requestId });
+/** Every Chat and Teams call passes here, so metrics are measured, never invented. No message text is stored. */
+export async function chat(b: Backend, provider: ProviderId, model: string, messages: Turn[], requestId: string) {
+  const start = Date.now();
+  const base = { time: new Date().toISOString(), provider, project: loadProject() };
+  try {
+    const r = await call<{ text: string; model: string; usage?: { input?: number; output?: number } }>(b, "/api/chat", { provider, model, messages, requestId });
+    record({ ...base, model: r.model, ok: true, ms: Date.now() - start, input: r.usage?.input, output: r.usage?.output });
+    return r;
+  } catch (e) {
+    record({ ...base, model, ok: false, ms: Date.now() - start, code: (e as ApiError).code });
+    throw e;
+  }
+}

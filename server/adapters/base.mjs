@@ -55,7 +55,8 @@ export function createAdapter(spec, { apiKey, model, fetchImpl = fetch, timeoutM
       const data = await request(spec.chatUrl(chosen), spec.body(chosen, messages, system));
       const text = spec.parse(data);
       if (!text) throw new ProviderError("empty_response", 502);
-      return { text, model: chosen };
+      const u = spec.usage?.(data);
+      return { text, model: chosen, usage: Number.isFinite(u?.input) && Number.isFinite(u?.output) ? u : undefined };
     }
   };
 }

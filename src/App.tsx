@@ -11,6 +11,7 @@ import { buildContext } from "./lib/context";
 import { validatePlugin } from "./lib/plugins";
 import { route } from "./lib/routing";
 import Teams from "./components/Teams";
+import Monitor from "./components/Monitor";
 import Knowledge from "./components/Knowledge";
 import { find, loadKBs, ragBlock, sourceList, type Hit } from "./lib/knowledge";
 import Integrations from "./components/Integrations";
@@ -298,7 +299,7 @@ export default function App() {
             </div>
           </section>
         ) : activeTab === "connections" ? (
-          <ConnectionsView backend={backend} onBackend={setBackend} connections={connections} onChange={updateConnection}/>
+          <><ConnectionsView backend={backend} onBackend={setBackend} connections={connections} onChange={updateConnection}/><Monitor backend={backend}/></>
         ) : (
           <section className="agents-view plugins-view">
             <Integrations backend={backend}/>
@@ -326,7 +327,7 @@ export default function App() {
             <div className="plugin-format"><b>Plugin package format</b><p>Each package is a JSON manifest with schemaVersion, id, name, version, provider, description and capabilities. Connector code will be supplied by trusted app releases or server-side adapters—not arbitrary scripts inside downloaded files.</p></div>
           </section>
         )}
-        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.9.0</b></span></footer>
+        <footer className="statusbar"><span><span className="status-dot"></span> {notice}</span><span>AI NEXUS <b>v0.10.0</b></span></footer>
       </main>
       <nav className="mobile-nav">
         {(["chat", "agents", "plugins", "teams", "memory", "automation", "connections"] as const).map(t => <button key={t} className={activeTab === t ? "active" : ""} onClick={() => setActiveTab(t)}>{t === "automation" ? "Auto" : t === "connections" ? "Connect" : t[0].toUpperCase() + t.slice(1)}</button>)}
