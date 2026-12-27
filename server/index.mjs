@@ -5,6 +5,7 @@ import { GeminiAdapter } from "./adapters/gemini.mjs";
 import { OpenAIAdapter } from "./adapters/openai.mjs";
 import { ClaudeAdapter } from "./adapters/claude.mjs";
 import { ProviderError } from "./adapters/base.mjs";
+import { can, createAuth } from "./auth.mjs";
 import { embed } from "./embed.mjs";
 import { runConnector } from "./connector.mjs";
 import { createAutomations } from "./automations.mjs";
@@ -26,6 +27,8 @@ export function createServer(env = process.env, fetchImpl = fetch) {
   const autos = createAutomations({ adapters, file: env.DATA_FILE, maxRunsPerDay: Number(env.MAX_RUNS_PER_DAY || 20) });
   const timer = setInterval(() => autos.tick(), 30000);
   timer.unref();
+
+  const auth = createAuth({ setupToken: env.APP_ACCESS_TOKEN, file: env.AUTH_FILE });
 
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -51,7 +54,20 @@ export function createServer(env = process.env, fetchImpl = fetch) {
       if (Date.now() - windowStart > 60000) { windowStart = Date.now(); count = 0; }
       if (++count > Number(env.RATE_LIMIT_PER_MINUTE || 60)) return fail(429, "rate_limit");
       const given = (req.headers.authorization || "").replace(/^Bearer /, "");
-      if (!timingSafeEqual(sha(given), sha(secret))) return fail(401, "unauthorized");
+      if (req.method === "POST" && req.url === "/api/auth") {
+        let text = "";
+        for await (const chunk of req) { text += chunk; if (text.length > 3000) return fail(413, "bad_request", "Request too large."); }
+        let data;
+        try { data = JSON.parse(text); } catch { return fail(400, "bad_request", "Invalid JSON."); }
+        return send(200, await auth.action(data ?? {}, given));
+      }
+      // APP_ACCESS_TOKEN keeps full access (server owner); everyone else needs a session with the right role.
+      if (!timingSafeEqual(sha(given), sha(secret))) {
+        const user = auth.session(given);
+        if (!user) return fail(401, "unauthorized");
+        const need = req.url === "/api/providers" ? "view" : req.url === "/api/automations" ? "automation" : "ai";
+        if (!can(user.role, need)) return fail(403, "account", "Aapke role ko iski permission nahi hai.");
+      }
 
       if (req.method === "GET" && req.url === "/api/providers") {
         return send(200, { providers: Object.fromEntries(Object.entries(adapters).map(([id, a]) => [id, { configured: a.configured, model: a.model }])) });
@@ -102,7 +118,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
         return send(200, await adapter.chat(messages.map(({ role, content }) => ({ role, content })), body.model, system));
       } catch (e) { seen.delete(requestId); throw e; }
     } catch (e) {
-      if (e.http) return fail(e.http, "bad_request", e.message);
+      if (e.http) return fail(e.http, e.code === "account" ? "account" : "bad_request", e.message);
       if (e instanceof ProviderError) return fail(e.status, e.code);
       console.error("Server error:", e.name); // never log headers, bodies or keys
       return fail(500, "unavailable");

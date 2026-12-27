@@ -8,3 +8,4 @@ android/
 !.env.example
 server/.env
 data.json*
+auth.json*

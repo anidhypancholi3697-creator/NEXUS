@@ -17,6 +17,7 @@ export const errorText: Record<string, string> = {
   network: "Network error: backend tak nahi pahunch paaye.",
   bad_request: "Provider ne request reject kar di.",
   empty_response: "Provider se koi text nahi mila.",
+  account: "",
   duplicate: "Ye request pehle se process ho chuki hai."
 };
 
