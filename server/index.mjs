@@ -13,6 +13,19 @@ import { createAutomations } from "./automations.mjs";
 const NAMES = { gemini: "Gemini", chatgpt: "ChatGPT", claude: "Claude" };
 const sha = s => createHash("sha256").update(s).digest();
 
+/** Limits bytes and decodes once, so multi-byte text (Hindi etc.) is never split between chunks. */
+async function readJson(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw Object.assign(new Error("Request too large."), { http: 413 });
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw Object.assign(new Error("Invalid JSON."), { http: 400 }); }
+}
+
 export function createServer(env = process.env, fetchImpl = fetch) {
   const make = (Adapter, key, model) => Adapter({ apiKey: env[key], fetchImpl, ...(env[model] ? { model: env[model] } : {}) });
   const adapters = {
@@ -22,7 +35,16 @@ export function createServer(env = process.env, fetchImpl = fetch) {
   };
   const origins = (env.ALLOWED_ORIGINS || "https://localhost,capacitor://localhost,http://localhost:5173").split(",").map(s => s.trim());
   const seen = new Map(); // requestId -> time, blocks duplicate processing
-  let windowStart = Date.now(), count = 0;
+  const hits = new Map(); // client -> requests in the current minute
+  let windowStart = Date.now();
+  /** Per client, so one noisy caller cannot lock everyone out. */
+  function limited(req) {
+    if (Date.now() - windowStart > 60000 || hits.size > 5000) { windowStart = Date.now(); hits.clear(); }
+    // Behind a trusted proxy the last forwarded address is the one the proxy saw.
+    const client = (env.TRUST_PROXY === "1" && req.headers["x-forwarded-for"]?.split(",").at(-1).trim()) || req.socket.remoteAddress;
+    hits.set(client, (hits.get(client) || 0) + 1);
+    return hits.get(client) > Number(env.RATE_LIMIT_PER_MINUTE || 60);
+  }
 
   const autos = createAutomations({ adapters, file: env.DATA_FILE, maxRunsPerDay: Number(env.MAX_RUNS_PER_DAY || 20) });
   const timer = setInterval(() => autos.tick(), 30000);
@@ -39,26 +61,22 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     }
     const send = (status, data) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(data)); };
     const fail = (status, code, message) => send(status, { error: { code, message } });
+    res.setHeader("x-content-type-options", "nosniff");
     try {
       if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
       if (req.url === "/health") return send(200, { ok: true });
 
       if (req.method === "POST" && req.url.startsWith("/hook/")) {
-        if (Date.now() - windowStart > 60000) { windowStart = Date.now(); count = 0; }
-        if (++count > Number(env.RATE_LIMIT_PER_MINUTE || 60)) return fail(429, "rate_limit");
+        if (limited(req)) return fail(429, "rate_limit");
         const status = autos.hook(req.url.slice(6), req.headers["x-webhook-secret"] || "");
         return send(status, { status });
       }
       const secret = env.APP_ACCESS_TOKEN || "";
       if (secret.length < 16) return fail(503, "config_required", "Set APP_ACCESS_TOKEN (16+ characters).");
-      if (Date.now() - windowStart > 60000) { windowStart = Date.now(); count = 0; }
-      if (++count > Number(env.RATE_LIMIT_PER_MINUTE || 60)) return fail(429, "rate_limit");
+      if (limited(req)) return fail(429, "rate_limit");
       const given = (req.headers.authorization || "").replace(/^Bearer /, "");
       if (req.method === "POST" && req.url === "/api/auth") {
-        let text = "";
-        for await (const chunk of req) { text += chunk; if (text.length > 3000) return fail(413, "bad_request", "Request too large."); }
-        let data;
-        try { data = JSON.parse(text); } catch { return fail(400, "bad_request", "Invalid JSON."); }
+        const data = await readJson(req, 3000);
         return send(200, await auth.action(data ?? {}, given));
       }
       // APP_ACCESS_TOKEN keeps full access (server owner); everyone else needs a session with the right role.
@@ -74,34 +92,24 @@ export function createServer(env = process.env, fetchImpl = fetch) {
       }
       if (req.url === "/api/automations") {
         if (req.method === "POST") {
-          let text = "";
-          for await (const chunk of req) { text += chunk; if (text.length > 50000) return fail(413, "bad_request", "Request too large."); }
-          let data;
-          try { data = JSON.parse(text); } catch { return fail(400, "bad_request", "Invalid JSON."); }
+          const data = await readJson(req, 50000);
           await autos.action(data ?? {});
         }
         return send(200, autos.state());
       }
       if (req.method === "POST" && req.url === "/api/plugin") {
-        let text = "";
-        for await (const chunk of req) { text += chunk; if (text.length > 5000) return fail(413, "bad_request", "Request too large."); }
-        let data;
-        try { data = JSON.parse(text); } catch { return fail(400, "bad_request", "Invalid JSON."); }
+        const data = await readJson(req, 5000);
+        const user = auth.session(given);
+        if (data?.secretName && user && !can(user.role, "automation")) return fail(403, "account", "Secret wala plugin developer ya usse upar ke liye hai.");
         return send(200, await runConnector(data, env, fetchImpl));
       }
       if (req.method === "POST" && req.url === "/api/embed") {
-        let text = "";
-        for await (const chunk of req) { text += chunk; if (text.length > 200000) return fail(413, "bad_request", "Request too large."); }
-        let data;
-        try { data = JSON.parse(text); } catch { return fail(400, "bad_request", "Invalid JSON."); }
+        const data = await readJson(req, 200000);
         return send(200, await embed(data, env, fetchImpl));
       }
       if (req.method !== "POST" || !["/api/test", "/api/chat"].includes(req.url)) return fail(404, "bad_request", "Unknown route.");
 
-      let raw = "";
-      for await (const chunk of req) { raw += chunk; if (raw.length > 200000) return fail(413, "bad_request", "Request too large."); }
-      let body;
-      try { body = JSON.parse(raw); } catch { return fail(400, "bad_request", "Invalid JSON."); }
+      const body = await readJson(req, 200000);
       if (!body || !Object.hasOwn(adapters, body.provider)) return fail(400, "bad_request", "Unknown provider.");
       const adapter = adapters[body.provider];
       if (req.url === "/api/test") return send(200, await adapter.test(body.model));
@@ -130,5 +138,8 @@ export function createServer(env = process.env, fetchImpl = fetch) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 8787);
-  createServer().listen(port, () => console.log(`AI Nexus backend on :${port}`));
+  const server = createServer();
+  server.listen(port, () => console.log(`AI Nexus backend on :${port}`));
+  // Finish in-flight requests on deploy/restart, but never hang.
+  process.on("SIGTERM", () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 25000).unref(); });
 }

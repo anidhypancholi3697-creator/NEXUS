@@ -42,9 +42,11 @@ export function createAutomations({ adapters, file, maxRunsPerDay = 20, clock = 
 
   async function execute(run) {
     const a = find(run.automationId);
-    const today = db.runs.filter(r => r.started > clock() - DAY).length;
+    // Kept separately: deleting an automation or trimming history must not reset the cap.
+    db.starts = (db.starts ?? []).filter(t => t > clock() - DAY);
+    const today = db.starts.length;
     if (today >= maxRunsPerDay) { run.status = "failed"; run.error = "Daily run limit khatam."; return save(); }
-    run.status = "running"; run.started = clock(); save();
+    run.status = "running"; run.started = clock(); db.starts.push(run.started); save();
     let previous = "";
     try {
       for (const step of a.steps) {

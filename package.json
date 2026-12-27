@@ -1,14 +1,15 @@
 {
   "name": "ai-nexus",
   "private": true,
-  "version": "0.11.0",
+  "version": "0.12.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -p tsconfig.app.json && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
-    "server": "node server/index.mjs"
+    "server": "node server/index.mjs",
+    "load": "node scripts/load.mjs"
   },
   "dependencies": {
     "@capacitor/android": "6.1.2",
