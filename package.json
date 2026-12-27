@@ -1,7 +1,7 @@
 {
   "name": "ai-nexus",
   "private": true,
-  "version": "0.12.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -9,7 +9,8 @@
     "preview": "vite preview --host 0.0.0.0",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "server": "node server/index.mjs",
-    "load": "node scripts/load.mjs"
+    "load": "node scripts/load.mjs",
+    "hub": "node desktop-server/server.mjs"
   },
   "dependencies": {
     "@capacitor/android": "6.1.2",

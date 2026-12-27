@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AI Nexus Hub</title>
+<style>:root{color-scheme:dark}body{background:#0b1120;color:#e8eeff;font:14px system-ui;max-width:720px;margin:auto;padding:14px}input,select,button{font:inherit;padding:8px;margin:4px 0;border-radius:8px;border:1px solid #30405e;background:#111b2e;color:inherit}div.c{border:1px solid #263550;border-radius:10px;padding:10px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<h2>AI Nexus Hub</h2>
+<input id="token" type="password" placeholder="Owner token"> <button id="load">Open</button>
+<h3>Add agent</h3><input id="name" placeholder="Naam (e.g. Claude)"> <input id="platform" placeholder="Platform"> <label><input id="suggest" type="checkbox"> can suggest</label> <button id="add">Add</button>
+<h3>Send task</h3><input id="message" placeholder="@Claude ..." size="40"> <select id="mode"><option>silent</option><option>suggest</option><option>collab</option></select> <button id="send">Send</button>
+<div id="out" class="c"></div><div id="list"></div>
+<script>
+const $ = id => document.getElementById(id);
+async function api(body) {
+  const r = await fetch("/api", { method: "POST", headers: { authorization: "Bearer " + $("token").value }, body: JSON.stringify(body) });
+  const d = await r.json();
+  if (!r.ok) { $("out").textContent = d.error.message; throw new Error(); }
+  return d;
+}
+function row(text, buttons = []) {
+  const d = document.createElement("div"); d.className = "c"; d.textContent = text;
+  for (const [label, action] of buttons) { const b = document.createElement("button"); b.textContent = label; b.onclick = async () => { const r = await api(action); if (r.token) $("out").textContent = "New token: " + r.token; refresh(); }; d.append(document.createElement("br"), b); }
+  $("list").append(d);
+}
+async function refresh() {
+  const s = await api({ action: "state" });
+  $("list").textContent = "";
+  s.agents.forEach(a => row(`${a.online ? "● Online" : "○ Offline"} ${a.name} (${a.platform})`, [["New token", { action: "new_token", id: a.id }], ["Remove", { action: "remove_agent", id: a.id }]]));
+  s.tasks.forEach(t => row(`[${t.status}] ${t.text}\n→ ${t.assignees}\n` + t.replies.map(r => `${r.from}: ${r.text}`).join("\n") + t.suggestions.map(x => `\n💡 ${x.from}${x.accepted ? " ✓" : ""}: ${x.text}`).join(""), t.suggestions.filter(x => !x.accepted).map(x => ["Accept " + x.from, { action: "accept", taskId: t.id, suggestionId: x.id }])));
+  s.memory.forEach(m => row(`Memory (${m.source}, ${m.verified ? "verified" : "unverified"}): ${m.text}`, [["Verify", { action: "verify", id: m.id }], ["Delete", { action: "forget", id: m.id }]]));
+}
+$("load").onclick = refresh;
+$("add").onclick = async () => { const r = await api({ action: "add_agent", name: $("name").value, platform: $("platform").value, canSuggest: $("suggest").checked }); $("out").textContent = "Agent token (sirf abhi dikhega): " + r.token; refresh(); };
+$("send").onclick = async () => { await api({ action: "send", message: $("message").value, mode: $("mode").value }); $("message").value = ""; refresh(); };
+setInterval(() => { if ($("token").value) refresh().catch(() => {}); }, 10000);
+</script>

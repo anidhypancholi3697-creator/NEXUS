@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createHub } from "../desktop-server/hub.mjs";
+import { createHubServer } from "../desktop-server/server.mjs";
+
+const ownerToken = "owner-token";
+test("routing, permissions, duplicates, memory, expiry", () => {
+  let now = 1;
+  const hub = createHub({ ownerToken, clock: () => now });
+  const add = (name, extra) => hub.run(ownerToken, "add_agent", { name, ...extra }).token;
+  const a = add("Claude"), b = add("Coder", { canSuggest: true });
+  assert.throws(() => hub.run(ownerToken, "send", { message: "no mention" }), { http: 400 });
+  assert.deepEqual(hub.run(ownerToken, "send", { message: "@all hi" }).assignees, ["Claude", "Coder"]);
+  const { taskId, assignees } = hub.run(ownerToken, "send", { message: "@claude do", mode: "suggest" });
+  assert.deepEqual(assignees, ["Claude"]);
+  assert.throws(() => hub.run(b, "reply", { taskId, message: "takeover" }), { http: 403 });
+  hub.run(b, "suggest", { taskId, message: "idea" });
+  hub.run(a, "reply", { taskId, message: "done" });
+  assert.throws(() => hub.run(a, "reply", { taskId, message: "again" }), { http: 409 });
+  assert.throws(() => hub.run(a, "add_agent", { name: "evil" }), { http: 403 });
+  hub.run(a, "remember", { content: "color blue" });
+  assert.equal(hub.run(b, "recall", { query: "blue" })[0].status, "unverified");
+  now += 31 * 86400000;
+  assert.throws(() => hub.run(a, "check_inbox"), { http: 401 });
+});
+test("end to end: stdio bridge to hub over MCP", async t => {
+  const server = createHubServer({ ownerToken });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const api = async body => (await fetch(url + "/api", { method: "POST", headers: { authorization: `Bearer ${ownerToken}` }, body: JSON.stringify(body) })).json();
+  const { token } = await api({ action: "add_agent", name: "Claude" });
+  await api({ action: "send", message: "@Claude नमस्ते" });
+  const bridge = spawn(process.execPath, ["connector/bridge.mjs"], { env: { ...process.env, NEXUS_HUB: url, NEXUS_TOKEN: token } });
+  t.after(() => bridge.kill());
+  bridge.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check_inbox" } }) + "\n");
+  const [out] = await once(bridge.stdout, "data");
+  assert.match(JSON.parse(out).result.content[0].text, /नमस्ते/);
+});

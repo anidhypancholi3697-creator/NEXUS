@@ -9,3 +9,5 @@ android/
 server/.env
 data.json*
 auth.json*
+desktop-server/owner-token.txt
+desktop-server/hub-data.json*
